@@ -33,6 +33,7 @@ fn fast_cfg() -> LauncherConfig {
             resolve_interval: Duration::from_millis(20),
             delivery_check: Duration::from_millis(50),
             cold_start_grace: Duration::ZERO,
+            gone: Duration::from_millis(60),
         },
         record: true,
         handoff: HandoffConfig {

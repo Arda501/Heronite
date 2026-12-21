@@ -418,10 +418,12 @@ fn run_adopted(shared: Arc<Shared>, entry: RunningEntry, control: Arc<Control>) 
         Tracked::Steam { app_id, opened_steam, after_script, .. } => {
             let locator = shared.steam.clone();
             let seeded: BTreeSet<u32> = control.steam_pids.lock().unwrap().clone();
+            let game_folder = shared.steam.install_dir(app_id);
             let outcome = crate::playtime_watch::follow_steam_session(
                 app_id,
                 &*shared.procs,
                 &move || locator.log_files(),
+                game_folder.as_deref(),
                 &shared.cfg.steam,
                 &control.abort,
                 &control.wake,
@@ -429,8 +431,12 @@ fn run_adopted(shared: Arc<Shared>, entry: RunningEntry, control: Arc<Control>) 
                 seeded,
             );
             log.info("Steam game finished");
-            let finished = matches!(outcome, crate::playtime_watch::SteamWaitOutcome::Finished);
-            let elapsed = control.stop_clock();
+            let gone = match outcome {
+                crate::playtime_watch::SteamWaitOutcome::Finished { gone } => Some(gone),
+                _ => None,
+            };
+            let finished = gone.is_some();
+            let elapsed = control.stop_clock().saturating_sub(gone.unwrap_or_default());
             if finished {
                 release_mods(&shared, &log, &entry.app_name, &entry.runner);
             }
