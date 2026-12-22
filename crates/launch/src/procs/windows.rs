@@ -199,6 +199,28 @@ mod tests {
     }
 
     #[test]
+    fn a_program_still_names_its_parent_after_that_one_ended() {
+        let mut parent = std::process::Command::new("cmd")
+            .args(["/C", "start", "/B", "ping", "-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let id = parent.id();
+        let born = SystemProcs.start_ticks(id);
+        parent.wait().unwrap();
+        let parent_alive = SystemProcs.is_alive(id);
+        let mut left: Vec<u32> = SystemProcs.parents().into_iter().filter(|(_, p)| *p == id).map(|(pid, _)| pid).collect();
+        left.retain(|pid| SystemProcs.comm(*pid).is_some_and(|name| name.eq_ignore_ascii_case("ping.exe")));
+        let started: Vec<Option<u64>> = left.iter().map(|pid| SystemProcs.start_ticks(*pid)).collect();
+        for pid in &left {
+            SystemProcs.signal(*pid, Sig::Kill);
+        }
+        assert!(!parent_alive);
+        assert_eq!(left.len(), 1, "ping is found by its parent's id");
+        assert!(born.is_some() && started[0] >= born, "{started:?} after {born:?}");
+    }
+
+    #[test]
     fn paths_under_a_folder_ignore_case_and_separators() {
         assert!(under(Path::new(r"C:\Games\Hades\Hades.exe"), "c:/games/hades/"));
         assert!(under(Path::new(r"C:\Games\Hades"), r"C:\Games\Hades"));

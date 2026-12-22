@@ -151,7 +151,8 @@ pub(super) fn run_steam(
                 }
             }
         },
-        &mut || {
+        &mut |gone_since| {
+            control.set_gone_since(gone_since);
             if let Some(c) = companions.borrow_mut().as_mut() {
                 c.start_due(shared, &*probe, log, &status);
             }
@@ -168,21 +169,16 @@ pub(super) fn run_steam(
             );
             fail(shared, log, req, notice)
         }
-        SteamWaitOutcome::Finished { .. } | SteamWaitOutcome::Aborted => {
+        SteamWaitOutcome::Finished | SteamWaitOutcome::Aborted => {
             log.info("Steam game finished");
-            let gone = match outcome {
-                SteamWaitOutcome::Finished { gone } => Some(gone),
-                _ => None,
-            };
-            let finished = gone.is_some();
+            let finished = matches!(outcome, SteamWaitOutcome::Finished);
             if let Some(c) = companions.as_mut() {
                 if finished || game_gone(shared, control) {
                     c.stop(shared, log);
                 }
             }
-            // The session ends when the game did, not when the wait for another of its processes
-            // ran out; the script after it is not playtime either.
-            let elapsed = control.stop_clock().saturating_sub(gone.unwrap_or_default());
+            // The session ends here; the script after it is not playtime.
+            let elapsed = control.stop_clock();
             if finished {
                 if let Some(script) = &extras.after_script {
                     run_script(shared, control, &*probe, script, log, &status);
@@ -190,7 +186,7 @@ pub(super) fn run_steam(
             }
             finish(shared, log, req, control, elapsed, None);
             // Stopping only ends the tracking: the game may still run.
-            if opened_steam && finished {
+            if opened_steam && matches!(outcome, SteamWaitOutcome::Finished) {
                 close_steam(shared, &req.title);
             }
         }

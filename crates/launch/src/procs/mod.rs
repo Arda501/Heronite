@@ -215,6 +215,7 @@ struct FakeState {
     groups: HashMap<u32, u32>,
     boot: Option<String>,
     game: Vec<u32>,
+    scans: usize,
     packages: HashMap<String, Vec<u32>>,
     user_ns: HashMap<u32, String>,
     programs: Vec<WinProgram>,
@@ -249,6 +250,10 @@ impl FakeProcs {
     /// before it changes.
     pub fn windows_asked(&self) -> usize {
         self.inner.lock().unwrap().windows_asked
+    }
+    /// How many times every process was looked through ([`Procs::parents`], [`Procs::game_pids`]).
+    pub fn scans(&self) -> usize {
+        self.inner.lock().unwrap().scans
     }
     pub fn set_start_ticks(&self, pid: u32, ticks: u64) {
         self.inner.lock().unwrap().ticks.insert(pid, ticks);
@@ -306,7 +311,8 @@ impl Procs for FakeProcs {
         v
     }
     fn parents(&self) -> HashMap<u32, u32> {
-        let s = self.inner.lock().unwrap();
+        let mut s = self.inner.lock().unwrap();
+        s.scans += 1;
         s.parents.iter().filter(|(c, _)| s.alive.contains(c)).map(|(c, p)| (*c, *p)).collect()
     }
     fn signal(&self, pid: u32, sig: Sig) {
@@ -340,7 +346,8 @@ impl Procs for FakeProcs {
     }
 
     fn game_pids(&self, _prefix: Option<&str>, _folder: Option<&str>) -> Vec<u32> {
-        let s = self.inner.lock().unwrap();
+        let mut s = self.inner.lock().unwrap();
+        s.scans += 1;
         s.game.iter().copied().filter(|p| s.alive.contains(p)).collect()
     }
 

@@ -34,6 +34,8 @@ fn fast_cfg() -> LauncherConfig {
             delivery_check: Duration::from_millis(50),
             cold_start_grace: Duration::ZERO,
             gone: Duration::from_millis(60),
+            pre_launcher: Duration::from_secs(10),
+            launcher_wait: Duration::from_secs(10),
         },
         record: true,
         handoff: HandoffConfig {
@@ -263,6 +265,60 @@ fn steam_games_are_found_through_the_log_and_followed_until_exit() {
     assert!(record.unwrap().session_recorded);
     let ts: serde_json::Value = json_store::read_value(&r.paths.timestamps()).unwrap();
     assert!(ts["steam_400"]["firstPlayed"].is_string());
+}
+
+/// The Witcher 3 on Windows: the program Steam starts (4242) opened a launcher outside the game's
+/// folder (4300) and ended, and the user has been there for a while. Returns when it all started.
+fn in_a_steam_games_own_launcher(r: &Rig) -> Instant {
+    let log = write_steam_log(r, "");
+    let steamapps = r._dir.path().join("home/.steam/steam/steamapps");
+    fs::create_dir_all(steamapps.join("common/The Witcher 3")).unwrap();
+    fs::write(steamapps.join("appmanifest_292030.acf"), "\"AppState\" { \"installdir\" \"The Witcher 3\" }").unwrap();
+    let plan = LaunchPlan::SteamUri { app_id: "292030".into(), uri: "steam://rungameid/292030".into(), extras: Default::default() };
+    r.launcher.launch(request("steam_292030", plan)).unwrap();
+    assert!(matches!(next(&r.rx), LaunchEvent::Launching { .. }));
+    r.procs.start(4242, "REDprelauncher.exe", None);
+    r.procs.start(4300, "REDlauncher.exe", Some(4242));
+    let started = Instant::now();
+    fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(b"Game process added : AppID 292030 \"x\" ProcID 4242\n").unwrap();
+    assert!(matches!(next(&r.rx), LaunchEvent::Running { pid: 4242, .. }));
+    std::thread::sleep(Duration::from_millis(50));
+    r.procs.exit(4242);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(r.launcher.is_running("steam_292030"));
+    started
+}
+
+#[test]
+fn stop_closes_the_launcher_a_steam_game_opened_and_its_time_is_not_play_time() {
+    use heronite_launch::runtime::StopOptions;
+    let r = rig();
+    let started = in_a_steam_games_own_launcher(&r);
+    let (played, _) = r.launcher.played("steam_292030").unwrap();
+    assert!(played + Duration::from_millis(300) < started.elapsed(), "{played:?} so far");
+    r.launcher.stop_with("steam_292030", StopOptions { kill_steam_processes: true });
+    let LaunchEvent::Exited { elapsed, stopped, .. } = next(&r.rx) else { panic!() };
+    assert!(stopped);
+    assert!(elapsed + Duration::from_millis(300) < started.elapsed(), "{elapsed:?}");
+    assert_eq!(r.procs.signals().into_iter().map(|(pid, _)| pid).collect::<Vec<_>>(), [4300]);
+}
+
+#[test]
+fn a_steam_game_started_from_its_own_launcher_is_found_after_a_restart_too() {
+    let r = rig();
+    let started = in_a_steam_games_own_launcher(&r);
+    r.launcher.checkpoint_all();
+    let (again, rx) = restarted(&r);
+    assert_eq!(again.adopt(&mut |_| {}), 1);
+    assert!(matches!(next(&rx), LaunchEvent::Running { pid: 4300, .. }));
+    r.procs.set_game_pids(&[4400]);
+    r.procs.start(4400, "witcher3.exe", Some(4300));
+    r.procs.exit(4300);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(again.is_running("steam_292030"));
+    r.procs.exit(4400);
+    let LaunchEvent::Exited { elapsed, .. } = next(&rx) else { panic!() };
+    assert!(elapsed >= Duration::from_millis(850) && elapsed < started.elapsed(), "one session: {elapsed:?}");
 }
 
 /// A Flatpak Steam's log names the game by its pid in the sandbox, and Flatpak's portal starts the

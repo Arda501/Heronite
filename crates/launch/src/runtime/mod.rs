@@ -186,6 +186,7 @@ impl Launcher {
             runner: req.runner.clone(),
             clock: Default::default(),
             away: Mutex::new(crate::focus::AwayClock::new(self.shared.cfg.focus.grace)),
+            gone_since: Mutex::new(None),
             ended: Default::default(),
             since_ticks: crate::procs::boot_ticks_now(),
             playing: AtomicBool::new(false),

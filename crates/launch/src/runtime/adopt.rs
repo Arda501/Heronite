@@ -334,6 +334,7 @@ fn adopted_control(entry: &RunningEntry, focus: crate::focus::FocusConfig) -> Co
         runner: entry.runner.clone(),
         clock: OnceLock::from((started_at, t0)),
         away: Mutex::new(away),
+        gone_since: Mutex::new(None),
         ended: Default::default(),
         since_ticks: entry.since_ticks,
         playing: AtomicBool::new(true),
@@ -429,14 +430,12 @@ fn run_adopted(shared: Arc<Shared>, entry: RunningEntry, control: Arc<Control>) 
                 &control.wake,
                 &control.steam_pids,
                 seeded,
+                control.times().0,
+                &mut |gone_since| control.set_gone_since(gone_since),
             );
             log.info("Steam game finished");
-            let gone = match outcome {
-                crate::playtime_watch::SteamWaitOutcome::Finished { gone } => Some(gone),
-                _ => None,
-            };
-            let finished = gone.is_some();
-            let elapsed = control.stop_clock().saturating_sub(gone.unwrap_or_default());
+            let finished = matches!(outcome, crate::playtime_watch::SteamWaitOutcome::Finished);
+            let elapsed = control.stop_clock();
             if finished {
                 release_mods(&shared, &log, &entry.app_name, &entry.runner);
             }

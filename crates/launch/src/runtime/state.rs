@@ -43,6 +43,9 @@ pub(super) struct Control {
     pub(super) clock: OnceLock<(chrono::DateTime<Utc>, Instant)>,
     /// The time the game spent in the background, which is not play time (see [`crate::focus`]).
     pub(super) away: Mutex<AwayClock>,
+    /// Since when no process of a Steam game runs while its tracking waits for another one (its own
+    /// launcher may be open): the clock stands still from there until one shows up.
+    pub(super) gone_since: Mutex<Option<Instant>>,
     /// The session's times once it ended ([`Self::stop_clock`]): how long the game ran, and how
     /// much of it in the background.
     pub(super) ended: OnceLock<(Duration, Duration)>,
@@ -89,6 +92,10 @@ impl Control {
         started_at
     }
 
+    pub(super) fn set_gone_since(&self, since: Option<Instant>) {
+        *self.gone_since.lock().unwrap_or_else(|e| e.into_inner()) = since;
+    }
+
     pub(super) fn started_at(&self) -> Option<chrono::DateTime<Utc>> {
         self.clock.get().map(|(at, _)| *at)
     }
@@ -108,7 +115,8 @@ impl Control {
 
     fn times_running(&self) -> (Duration, Duration) {
         let Some((_, t0)) = self.clock.get() else { return (Duration::ZERO, Duration::ZERO) };
-        let now = Instant::now();
+        let gone_since = *self.gone_since.lock().unwrap_or_else(|e| e.into_inner());
+        let now = gone_since.unwrap_or_else(Instant::now);
         let ran = now.saturating_duration_since(*t0);
         let away = self.away.lock().unwrap_or_else(|e| e.into_inner()).away(now);
         (ran, away.min(ran))
